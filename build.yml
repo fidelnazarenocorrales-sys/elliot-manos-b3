@@ -1,0 +1,2224 @@
+# ============================================================================
+# ELLIOT MANOS v3 — compila la APK de Elliot en GitHub (gratis), sin PC.
+#
+# Cómo usarlo (desde el navegador de la tablet):
+#   1. En github.com creá un repositorio nuevo (cualquier nombre). Dejalo PRIVADO:
+#      este archivo lleva adentro la firma de la APK.
+#   2. «Add file» → «Create new file». En el nombre escribí exactamente:
+#          .github/workflows/build.yml
+#      (al escribir las barras se arman las carpetas solas).
+#   3. Pegá TODO este texto en el cuadro grande y tocá «Commit changes».
+#   4. Abrí la pestaña «Actions»: empieza solo. Tarda unos 5 a 10 minutos.
+#   5. Cuando termina (tilde verde) entrá a «Releases» (columna derecha del repo)
+#      y descargá «app-debug.apk». Si no aparece, abrí la corrida en Actions y
+#      bajá «Elliot-Manos-APK» desde «Artifacts».
+#   6. Instalá la APK (Android te pide permitir «instalar apps desconocidas»).
+# ============================================================================
+name: Compilar APK Elliot Manos
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Crear el proyecto Android
+        shell: bash
+        run: |
+          set -e
+          mkdir -p "$(dirname settings.gradle)"
+          cat > settings.gradle <<'FIN_ARCHIVO'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = 'ElliotManos'
+          include ':app'
+          FIN_ARCHIVO
+          mkdir -p "$(dirname build.gradle)"
+          cat > build.gradle <<'FIN_ARCHIVO'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          FIN_ARCHIVO
+          mkdir -p "$(dirname gradle.properties)"
+          cat > gradle.properties <<'FIN_ARCHIVO'
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          android.nonTransitiveRClass=true
+          FIN_ARCHIVO
+          mkdir -p "$(dirname app/build.gradle)"
+          cat > app/build.gradle <<'FIN_ARCHIVO'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.fidel.elliot'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId 'com.fidel.elliot'
+                  minSdk 26
+                  targetSdk 29
+                  versionCode 3
+                  versionName '3.0'
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          FIN_ARCHIVO
+          mkdir -p "$(dirname app/src/main/AndroidManifest.xml)"
+          cat > app/src/main/AndroidManifest.xml <<'FIN_ARCHIVO'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+              <application
+                  android:allowBackup="false"
+                  android:networkSecurityConfig="@xml/network_security_config"
+                  android:icon="@drawable/ic_launcher"
+                  android:label="@string/app_nombre"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <activity
+                      android:name=".HablarActivity"
+                      android:exported="false"
+                      android:excludeFromRecents="true"
+                      android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+                  <service
+                      android:name=".ElliotServicio"
+                      android:exported="true"
+                      android:label="@string/servicio_nombre"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/servicio_accesibilidad" />
+                  </service>
+              </application>
+          </manifest>
+          FIN_ARCHIVO
+          mkdir -p "$(dirname app/src/main/res/xml/servicio_accesibilidad.xml)"
+          cat > app/src/main/res/xml/servicio_accesibilidad.xml <<'FIN_ARCHIVO'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds|flagIncludeNotImportantViews"
+              android:canPerformGestures="true"
+              android:canRetrieveWindowContent="true"
+              android:canTakeScreenshot="true"
+              android:description="@string/servicio_descripcion"
+              android:notificationTimeout="100" />
+          FIN_ARCHIVO
+          mkdir -p "$(dirname app/src/main/res/xml/network_security_config.xml)"
+          cat > app/src/main/res/xml/network_security_config.xml <<'FIN_ARCHIVO'
+          <?xml version="1.0" encoding="utf-8"?>
+          <!-- Solo se permite HTTP sin cifrar hacia esta misma tablet (Elliot en Termux). Todo lo demás exige HTTPS. -->
+          <network-security-config>
+              <base-config cleartextTrafficPermitted="false" />
+              <domain-config cleartextTrafficPermitted="true">
+                  <domain includeSubdomains="false">localhost</domain>
+                  <domain includeSubdomains="false">127.0.0.1</domain>
+              </domain-config>
+          </network-security-config>
+          FIN_ARCHIVO
+          mkdir -p "$(dirname app/src/main/res/values/strings.xml)"
+          cat > app/src/main/res/values/strings.xml <<'FIN_ARCHIVO'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_nombre">Elliot Manos</string>
+              <string name="servicio_nombre">Elliot (manos)</string>
+              <string name="servicio_descripcion">Permite que Elliot, tu asistente en Termux, abra apps, toque botones, escriba texto y saque capturas de otras apps cuando vos se lo pedís, y que puedas hablarle desde cualquier app. Todo ocurre dentro de la tablet.</string>
+          </resources>
+          FIN_ARCHIVO
+          mkdir -p "$(dirname app/src/main/res/drawable/ic_launcher.xml)"
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'FIN_ARCHIVO'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="96dp"
+              android:height="96dp"
+              android:viewportWidth="96"
+              android:viewportHeight="96">
+              <path
+                  android:fillColor="#0B1020"
+                  android:pathData="M48,48m-46,0a46,46 0,1 1,92 0a46,46 0,1 1,-92 0" />
+              <path
+                  android:fillColor="#00E5FF"
+                  android:pathData="M30,26L68,26L68,34L38,34L38,44L64,44L64,52L38,52L38,62L68,62L68,70L30,70Z" />
+          </vector>
+          FIN_ARCHIVO
+          mkdir -p "$(dirname app/src/main/java/com/fidel/elliot/Cfg.java)"
+          cat > app/src/main/java/com/fidel/elliot/Cfg.java <<'FIN_ARCHIVO'
+          package com.fidel.elliot;
+
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.net.Uri;
+          import java.security.SecureRandom;
+
+          /** Ajustes guardados de la APK: código de vinculación, dirección de Elliot y burbuja. */
+          final class Cfg {
+              static final String URL_DEFECTO = "http://localhost:8765/";
+              static final int PUERTO = 8766;
+
+              private Cfg() {}
+
+              private static SharedPreferences sp(Context c) {
+                  return c.getSharedPreferences("elliot", Context.MODE_PRIVATE);
+              }
+
+              /** Código secreto que la APK le exige a Elliot en cada pedido. Se crea la primera vez. */
+              static synchronized String token(Context c) {
+                  SharedPreferences s = sp(c);
+                  String t = s.getString("token", "");
+                  if (t == null || t.length() < 16) {
+                      String abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+                      SecureRandom r = new SecureRandom();
+                      StringBuilder b = new StringBuilder();
+                      for (int i = 0; i < 24; i++) b.append(abc.charAt(r.nextInt(abc.length())));
+                      t = b.toString();
+                      s.edit().putString("token", t).apply();
+                  }
+                  return t;
+              }
+
+              static String codigoVinculacion(Context c) {
+                  return "ELLIOT-APK:" + token(c);
+              }
+
+              static String url(Context c) {
+                  String u = sp(c).getString("url", URL_DEFECTO);
+                  return (u == null || u.trim().isEmpty()) ? URL_DEFECTO : u.trim();
+              }
+
+              static void url(Context c, String u) {
+                  sp(c).edit().putString("url", u == null ? "" : u.trim()).apply();
+              }
+
+              static boolean burbuja(Context c) {
+                  return sp(c).getBoolean("burbuja", true);
+              }
+
+              static void burbuja(Context c, boolean b) {
+                  sp(c).edit().putBoolean("burbuja", b).apply();
+              }
+
+              static int posX(Context c) {
+                  return sp(c).getInt("bx", 24);
+              }
+
+              static int posY(Context c) {
+                  return sp(c).getInt("by", 240);
+              }
+
+              static void pos(Context c, int x, int y) {
+                  sp(c).edit().putInt("bx", x).putInt("by", y).apply();
+              }
+
+              /** Abre la pantalla de Elliot (que vive en Termux) en Chrome. */
+              static boolean abrirElliot(Context c) {
+                  Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url(c)));
+                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  try {
+                      i.setPackage("com.android.chrome");
+                      c.startActivity(i);
+                      return true;
+                  } catch (Exception e) {
+                      try {
+                          i.setPackage(null);
+                          c.startActivity(i);
+                          return true;
+                      } catch (Exception e2) {
+                          return false;
+                      }
+                  }
+              }
+          }
+          FIN_ARCHIVO
+          mkdir -p "$(dirname app/src/main/java/com/fidel/elliot/ElliotServicio.java)"
+          cat > app/src/main/java/com/fidel/elliot/ElliotServicio.java <<'FIN_ARCHIVO'
+          package com.fidel.elliot;
+
+          import android.accessibilityservice.AccessibilityService;
+          import android.content.Intent;
+          import android.view.accessibility.AccessibilityEvent;
+
+          /** El servicio de accesibilidad: sus «manos». Mientras está activo corre el servidor local y la burbuja. */
+          public class ElliotServicio extends AccessibilityService {
+              static volatile ElliotServicio instancia;
+              private volatile String appActual = "";
+              Manos manos;
+              private Servidor servidor;
+              private Burbuja burbuja;
+
+              @Override
+              protected void onServiceConnected() {
+                  super.onServiceConnected();
+                  instancia = this;
+                  manos = new Manos(this);
+                  servidor = new Servidor(this);
+                  servidor.iniciar();
+                  burbuja = new Burbuja(this);
+                  if (Cfg.burbuja(this)) burbuja.mostrar();
+              }
+
+              @Override
+              public void onAccessibilityEvent(AccessibilityEvent event) {
+                  // Solo se anota qué app quedó al frente (el nombre del paquete, nunca su contenido).
+                  if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+                  CharSequence p = event.getPackageName();
+                  if (p == null) return;
+                  String s = p.toString();
+                  if (s.equals(getPackageName()) || s.equals("com.android.systemui") || s.contains("inputmethod") || s.contains("keyboard")) return;
+                  appActual = s;
+              }
+
+              String appActual() {
+                  return appActual;
+              }
+
+              @Override
+              public void onInterrupt() {}
+
+              @Override
+              public boolean onUnbind(Intent intent) {
+                  liberar();
+                  return super.onUnbind(intent);
+              }
+
+              @Override
+              public void onDestroy() {
+                  liberar();
+                  super.onDestroy();
+              }
+
+              private void liberar() {
+                  instancia = null;
+                  if (servidor != null) servidor.detener();
+                  if (burbuja != null) burbuja.ocultar();
+              }
+
+              Burbuja burbuja() {
+                  return burbuja;
+              }
+
+              boolean burbujaVisible() {
+                  return burbuja != null && burbuja.visible();
+              }
+
+              /** Muestra u oculta la burbuja según el ajuste guardado. */
+              void burbujaActualizar() {
+                  if (burbuja == null) return;
+                  if (Cfg.burbuja(this)) burbuja.mostrar();
+                  else burbuja.ocultar();
+              }
+          }
+          FIN_ARCHIVO
+          mkdir -p "$(dirname app/src/main/java/com/fidel/elliot/Servidor.java)"
+          cat > app/src/main/java/com/fidel/elliot/Servidor.java <<'FIN_ARCHIVO'
+          package com.fidel.elliot;
+
+          import java.io.BufferedInputStream;
+          import java.io.ByteArrayOutputStream;
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.net.InetAddress;
+          import java.net.InetSocketAddress;
+          import java.net.ServerSocket;
+          import java.net.Socket;
+          import java.nio.charset.StandardCharsets;
+          import java.security.MessageDigest;
+          import java.util.Locale;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.RejectedExecutionException;
+          import org.json.JSONException;
+          import org.json.JSONObject;
+
+          /** Servidor HTTP mínimo, solo en 127.0.0.1: Elliot (en Termux) le pide cosas a la APK con un código secreto. */
+          final class Servidor {
+              private final ElliotServicio svc;
+              private ServerSocket ss;
+              private volatile boolean corriendo;
+              private final ExecutorService pool = Executors.newFixedThreadPool(8, r -> {
+                  Thread t = new Thread(r, "elliot-req");
+                  t.setDaemon(true);
+                  return t;
+              });
+
+              Servidor(ElliotServicio s) {
+                  svc = s;
+              }
+
+              void iniciar() {
+                  corriendo = true;
+                  Thread t = new Thread(this::bucle, "elliot-http");
+                  t.setDaemon(true);
+                  t.start();
+              }
+
+              void detener() {
+                  corriendo = false;
+                  pool.shutdownNow();
+                  try {
+                      if (ss != null) ss.close();
+                  } catch (IOException ignorado) {
+                      // nada que hacer
+                  }
+              }
+
+              private void bucle() {
+                  while (corriendo) {
+                      try {
+                          if (ss == null || ss.isClosed()) {
+                              ServerSocket nuevo = new ServerSocket();
+                              nuevo.setReuseAddress(true);
+                              try {
+                                  nuevo.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), Cfg.PUERTO), 8);
+                              } catch (IOException e) {
+                                  nuevo.close();
+                                  throw e;
+                              }
+                              ss = nuevo;
+                          }
+                          final Socket s = ss.accept();
+                          try {
+                              pool.execute(() -> atender(s));
+                          } catch (RejectedExecutionException re) {
+                              s.close();
+                          }
+                      } catch (IOException e) {
+                          if (!corriendo) return;
+                          try {
+                              Thread.sleep(1500);
+                          } catch (InterruptedException ie) {
+                              return;
+                          }
+                      }
+                  }
+              }
+
+              private static String leerLinea(InputStream in) throws IOException {
+                  ByteArrayOutputStream b = new ByteArrayOutputStream();
+                  int c;
+                  while ((c = in.read()) != -1) {
+                      if (c == '\n') break;
+                      if (c != '\r') b.write(c);
+                      if (b.size() > 8192) throw new IOException("línea demasiado larga");
+                  }
+                  if (c == -1 && b.size() == 0) return null;
+                  return b.toString("ISO-8859-1");
+              }
+
+              private void atender(Socket s) {
+                  try {
+                      s.setSoTimeout(8000);
+                      InputStream in = new BufferedInputStream(s.getInputStream());
+                      String linea = leerLinea(in);
+                      if (linea == null) return;
+                      String[] partes = linea.split(" ");
+                      String ruta = partes.length > 1 ? partes[1] : "/";
+                      int q = ruta.indexOf('?');
+                      if (q >= 0) ruta = ruta.substring(0, q);
+                      int largo = 0;
+                      String token = "";
+                      String h;
+                      while ((h = leerLinea(in)) != null && !h.isEmpty()) {
+                          int i = h.indexOf(':');
+                          if (i < 0) continue;
+                          String k = h.substring(0, i).trim().toLowerCase(Locale.ROOT);
+                          String v = h.substring(i + 1).trim();
+                          if (k.equals("content-length")) {
+                              try {
+                                  largo = Integer.parseInt(v);
+                              } catch (NumberFormatException e) {
+                                  largo = 0;
+                              }
+                          } else if (k.equals("x-token")) {
+                              token = v;
+                          }
+                      }
+                      if (!igual(token, Cfg.token(svc))) {
+                          responder(s, 401, "{\"ok\":false,\"error\":\"código incorrecto\"}");
+                          return;
+                      }
+                      JSONObject cuerpo = new JSONObject();
+                      if (largo > 65536) {
+                          responder(s, 413, "{\"ok\":false,\"error\":\"pedido demasiado grande\"}");
+                          return;
+                      }
+                      if (largo > 0) {
+                          byte[] datos = new byte[largo];
+                          int n = 0;
+                          while (n < largo) {
+                              int r = in.read(datos, n, largo - n);
+                              if (r < 0) break;
+                              n += r;
+                          }
+                          try {
+                              cuerpo = new JSONObject(new String(datos, 0, n, StandardCharsets.UTF_8));
+                          } catch (JSONException e) {
+                              responder(s, 400, "{\"ok\":false,\"error\":\"JSON inválido\"}");
+                              return;
+                          }
+                      }
+                      JSONObject r;
+                      try {
+                          r = svc.manos.despachar(ruta, cuerpo);
+                      } catch (Exception e) {
+                          r = Manos.error("Falló: " + e);
+                      }
+                      responder(s, 200, r.toString());
+                  } catch (IOException ignorado) {
+                      // el cliente se fue o tardó demasiado
+                  } finally {
+                      try {
+                          s.close();
+                      } catch (IOException ignorado) {
+                          // nada que hacer
+                      }
+                  }
+              }
+
+              private static boolean igual(String a, String b) {
+                  return MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
+              }
+
+              private static void responder(Socket s, int codigo, String json) throws IOException {
+                  byte[] cuerpo = json.getBytes(StandardCharsets.UTF_8);
+                  String estado = codigo == 200 ? "OK" : (codigo == 401 ? "Unauthorized" : "Error");
+                  String cab = "HTTP/1.1 " + codigo + " " + estado + "\r\nContent-Type: application/json; charset=utf-8\r\n"
+                          + "Content-Length: " + cuerpo.length + "\r\nConnection: close\r\n\r\n";
+                  OutputStream out = s.getOutputStream();
+                  out.write(cab.getBytes(StandardCharsets.ISO_8859_1));
+                  out.write(cuerpo);
+                  out.flush();
+              }
+          }
+          FIN_ARCHIVO
+          mkdir -p "$(dirname app/src/main/java/com/fidel/elliot/Manos.java)"
+          cat > app/src/main/java/com/fidel/elliot/Manos.java <<'FIN_ARCHIVO'
+          package com.fidel.elliot;
+
+          import android.accessibilityservice.AccessibilityService;
+          import android.accessibilityservice.GestureDescription;
+          import android.content.ClipData;
+          import android.content.ClipboardManager;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.ApplicationInfo;
+          import android.content.pm.PackageManager;
+          import android.graphics.Bitmap;
+          import android.graphics.Path;
+          import android.graphics.Rect;
+          import android.hardware.HardwareBuffer;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.util.Base64;
+          import android.util.DisplayMetrics;
+          import android.view.Display;
+          import android.view.accessibility.AccessibilityNodeInfo;
+          import android.view.accessibility.AccessibilityWindowInfo;
+          import java.io.ByteArrayOutputStream;
+          import java.util.ArrayList;
+          import java.util.LinkedHashSet;
+          import java.util.List;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.TimeUnit;
+          import org.json.JSONArray;
+          import org.json.JSONException;
+          import org.json.JSONObject;
+
+          /** Las acciones concretas: leer la pantalla, tocar por texto o por punto, deslizar, escribir y botones globales. */
+          final class Manos {
+              private static final String[] PROHIBIDAS = {"pagar", "pago", "comprar", "compra ", "suscrib", "transfer", "enviar dinero",
+                  "enviar plata", "donar", "confirmar pedido", "realizar pedido", "eliminar cuenta", "borrar cuenta", "desinstal",
+                  "restablecer", "formatear", "buy", "purchase", "subscribe", "delete account", "place order"};
+
+              private final ElliotServicio svc;
+              private final Handler principal = new Handler(Looper.getMainLooper());
+
+              Manos(ElliotServicio s) {
+                  svc = s;
+              }
+
+              // ---------- respuestas ----------
+              static JSONObject json(Object... kv) {
+                  JSONObject o = new JSONObject();
+                  try {
+                      for (int i = 0; i + 1 < kv.length; i += 2) o.put(String.valueOf(kv[i]), kv[i + 1]);
+                  } catch (JSONException e) {
+                      // las claves son texto fijo: no puede pasar
+                  }
+                  return o;
+              }
+
+              static JSONObject ok(Object... kv) {
+                  JSONObject o = json(kv);
+                  try {
+                      o.put("ok", true);
+                  } catch (JSONException e) {
+                      // no puede pasar
+                  }
+                  return o;
+              }
+
+              static JSONObject error(String msg) {
+                  return json("ok", false, "error", msg);
+              }
+
+              // ---------- despacho ----------
+              JSONObject despachar(String ruta, JSONObject c) throws InterruptedException {
+                  switch (ruta) {
+                      case "/ping":
+                          return ok("version", "3.0", "servicio", true, "burbuja", svc.burbujaVisible(), "app", svc.appActual(),
+                                  "sdk", Build.VERSION.SDK_INT, "capturas", Build.VERSION.SDK_INT >= 30);
+                      case "/leer":
+                          return leer(Math.max(1, Math.min(200, c.optInt("max", 60))), c.optBoolean("detalle", false));
+                      case "/abrir_app":
+                          return abrirApp(c.optString("paquete", ""), c.optString("nombre", ""));
+                      case "/esperar":
+                          return esperarTexto(c.optString("texto", ""), Math.max(1, Math.min(30, c.optInt("segundos", 5))));
+                      case "/mantener":
+                          return mantener(c.optString("texto", ""), (float) c.optDouble("x", -1), (float) c.optDouble("y", -1), c.optInt("ms", 900));
+                      case "/arrastrar":
+                          return arrastrar((float) c.optDouble("x1", -1), (float) c.optDouble("y1", -1),
+                                  (float) c.optDouble("x2", -1), (float) c.optDouble("y2", -1), c.optInt("ms", 450));
+                      case "/captura":
+                          return captura(Math.max(400, Math.min(2000, c.optInt("ancho_max", 1280))));
+                      case "/tocar":
+                          return tocar(c.optString("texto", ""), c.optBoolean("exacto", false), c.optInt("esperar", 0));
+                      case "/tocar_xy":
+                          return tap((float) c.optDouble("x", -1), (float) c.optDouble("y", -1));
+                      case "/deslizar":
+                          return deslizar(c.optString("direccion", "abajo"));
+                      case "/global":
+                          return global(c.optString("accion", ""));
+                      case "/escribir":
+                          return escribir(c.optString("texto", ""), c.optBoolean("reemplazar", true));
+                      case "/config":
+                          if (c.has("url")) Cfg.url(svc, c.optString("url", ""));
+                          if (c.has("burbuja")) {
+                              Cfg.burbuja(svc, c.optBoolean("burbuja", true));
+                              svc.burbujaActualizar();
+                          }
+                          return ok();
+                      default:
+                          return error("ruta desconocida: " + ruta);
+                  }
+              }
+
+              // ---------- utilidades ----------
+              static String norm(String s) {
+                  return Coincidencia.norm(s);
+              }
+
+              private static String cs(CharSequence c) {
+                  return c == null ? "" : c.toString();
+              }
+
+              private static String prohibido(String texto) {
+                  String t = " " + norm(texto) + " ";
+                  for (String p : PROHIBIDAS) if (t.contains(p)) return p.trim();
+                  return null;
+              }
+
+              private List<AccessibilityNodeInfo> raices() {
+                  List<AccessibilityNodeInfo> l = new ArrayList<>();
+                  AccessibilityNodeInfo activa = svc.getRootInActiveWindow();
+                  if (activa != null) l.add(activa);
+                  try {
+                      List<AccessibilityWindowInfo> ws = svc.getWindows();
+                      if (ws != null) {
+                          for (AccessibilityWindowInfo w : ws) {
+                              AccessibilityNodeInfo r = w.getRoot();
+                              if (r != null && (activa == null || !r.equals(activa))) l.add(r);
+                          }
+                      }
+                  } catch (RuntimeException e) {
+                      // sin permiso para ver las demás ventanas: alcanza con la activa
+                  }
+                  return l;
+              }
+
+              private interface Visita {
+                  boolean ver(AccessibilityNodeInfo n); // true = cortar el recorrido
+              }
+
+              private static boolean recorrer(AccessibilityNodeInfo n, int prof, int[] contador, Visita v) {
+                  if (n == null || prof > 70 || ++contador[0] > 6000) return false;
+                  if (v.ver(n)) return true;
+                  int hijos = n.getChildCount();
+                  for (int i = 0; i < hijos; i++) {
+                      if (recorrer(n.getChild(i), prof + 1, contador, v)) return true;
+                  }
+                  return false;
+              }
+
+              private static void pausa(long ms) throws InterruptedException {
+                  Thread.sleep(ms);
+              }
+
+              // ---------- leer ----------
+              private JSONObject leer(int max, boolean detalle) {
+                  List<AccessibilityNodeInfo> rs = raices();
+                  if (rs.isEmpty()) return error("No puedo ver la pantalla (¿está activado el servicio de accesibilidad?).");
+                  AccessibilityNodeInfo raiz = rs.get(0);
+                  final LinkedHashSet<String> textos = new LinkedHashSet<>();
+                  final int tope = max;
+                  recorrer(raiz, 0, new int[1], n -> {
+                      if (!n.isVisibleToUser() || n.isPassword()) return false;
+                      agregar(textos, cs(n.getText()));
+                      agregar(textos, cs(n.getContentDescription()));
+                      return textos.size() >= tope;
+                  });
+                  JSONArray a = new JSONArray();
+                  for (String t : textos) a.put(t);
+                  if (!detalle) return ok("paquete", cs(raiz.getPackageName()), "textos", a);
+                  // con detalle: cada elemento útil con su posición, para poder tocarlo por coordenadas cuando no tiene texto
+                  final JSONArray elementos = new JSONArray();
+                  final LinkedHashSet<String> yaVistos = new LinkedHashSet<>();
+                  final int topeEl = Math.min(150, max * 2);
+                  recorrer(raiz, 0, new int[1], n -> {
+                      if (!n.isVisibleToUser() || n.isPassword()) return false;
+                      String et = cs(n.getText());
+                      if (et.isEmpty()) et = cs(n.getContentDescription());
+                      boolean util = n.isClickable() || n.isEditable() || n.isLongClickable() || n.isScrollable() || !et.isEmpty();
+                      if (!util) return false;
+                      Rect caja = new Rect();
+                      n.getBoundsInScreen(caja);
+                      if (caja.width() <= 0 || caja.height() <= 0) return false;
+                      String corto = et.replaceAll("\\s+", " ").trim();
+                      if (corto.length() > 60) corto = corto.substring(0, 60);
+                      if (!yaVistos.add(corto + "@" + caja.centerX() + "," + caja.centerY())) return false;
+                      elementos.put(json("t", corto, "c", n.isClickable(), "e", n.isEditable(), "x", caja.centerX(), "y", caja.centerY(),
+                              "id", Coincidencia.idCorto(n.getViewIdResourceName())));
+                      return elementos.length() >= topeEl;
+                  });
+                  DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+                  return ok("paquete", cs(raiz.getPackageName()), "textos", a, "elementos", elementos, "ancho", dm.widthPixels, "alto", dm.heightPixels);
+              }
+
+              private static void agregar(LinkedHashSet<String> set, String t) {
+                  String limpio = t.replaceAll("\\s+", " ").trim();
+                  if (limpio.isEmpty()) return;
+                  set.add(limpio.length() > 80 ? limpio.substring(0, 80) : limpio);
+              }
+
+              // ---------- tocar por texto ----------
+              private static final class Hallazgo {
+                  AccessibilityNodeInfo nodo;
+                  int puntos;
+              }
+
+              /** Busca el nodo que mejor coincide (texto, descripción, pista o id) en todas las ventanas; junta etiquetas vistas por si no hay nada. */
+              private Hallazgo buscar(String q, boolean exacto, final List<String> vistos) {
+                  final Hallazgo h = new Hallazgo();
+                  final String buscado = q;
+                  final boolean ex = exacto;
+                  for (AccessibilityNodeInfo r : raices()) {
+                      recorrer(r, 0, new int[1], n -> {
+                          if (!n.isVisibleToUser() || n.isPassword()) return false;
+                          String t = cs(n.getText());
+                          String d = cs(n.getContentDescription());
+                          String et = t.isEmpty() ? d : t;
+                          if (vistos != null && vistos.size() < 15 && !et.isEmpty()) {
+                              String corto = et.replaceAll("\\s+", " ").trim();
+                              if (corto.length() > 40) corto = corto.substring(0, 40);
+                              if (!corto.isEmpty() && !vistos.contains(corto)) vistos.add(corto);
+                          }
+                          if (n.isEditable()) return false; // no confundir el resultado con la barra de búsqueda
+                          String[] campos = {t, d, cs(n.getHintText()), Coincidencia.idCorto(n.getViewIdResourceName())};
+                          for (int i = 0; i < campos.length; i++) {
+                              int p = Coincidencia.puntaje(Coincidencia.norm(campos[i]), buscado, ex);
+                              if (p <= 0) continue;
+                              if (i == 3) p -= 10; // el id es una pista más débil que lo que se ve
+                              if (n.isClickable()) p += 3;
+                              if (p > h.puntos) {
+                                  h.puntos = p;
+                                  h.nodo = n;
+                              }
+                          }
+                          return h.puntos >= 103;
+                      });
+                      if (h.puntos >= 103) break;
+                  }
+                  return h;
+              }
+
+              private JSONObject tocar(String texto, boolean exacto, int esperar) throws InterruptedException {
+                  String q = Coincidencia.norm(texto);
+                  if (q.isEmpty()) return error("Falta el texto del botón.");
+                  String malo = prohibido(texto);
+                  if (malo != null) return error("Por seguridad no toco botones de pagos, compras ni borrados («" + malo + "»).");
+                  long fin = System.currentTimeMillis() + Math.max(0, Math.min(15, esperar)) * 1000L;
+                  while (true) {
+                      List<String> vistos = new ArrayList<>();
+                      Hallazgo h = buscar(q, exacto, vistos);
+                      if (h.nodo != null && h.puntos >= Coincidencia.MINIMO) {
+                          AccessibilityNodeInfo n = h.nodo;
+                          String que = cs(n.getText()).isEmpty() ? cs(n.getContentDescription()) : cs(n.getText());
+                          if (que.isEmpty()) que = texto;
+                          boolean hecho = clic(n);
+                          return hecho ? ok("detalle", "toqué «" + que + "»") : error("Encontré «" + que + "» pero no pude tocarlo.");
+                      }
+                      if (System.currentTimeMillis() >= fin) {
+                          String v = vistos.isEmpty() ? "" : " En pantalla veo: " + String.join(" | ", vistos) + ".";
+                          return error("No encontré «" + texto + "» en la pantalla." + v);
+                      }
+                      pausa(400);
+                  }
+              }
+
+              private boolean clic(AccessibilityNodeInfo n) {
+                  AccessibilityNodeInfo x = n;
+                  for (int subidas = 0; x != null && subidas < 8; subidas++) {
+                      if (x.isClickable() && x.isEnabled() && x.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
+                      x = x.getParent();
+                  }
+                  Rect r = new Rect();
+                  n.getBoundsInScreen(r);
+                  if (r.width() > 0 && r.height() > 0) return gesto(punto(r.centerX(), r.centerY(), r.centerX(), r.centerY(), 60));
+                  return false;
+              }
+
+              // ---------- gestos ----------
+              private static GestureDescription.StrokeDescription punto(float x1, float y1, float x2, float y2, long ms) {
+                  Path p = new Path();
+                  p.moveTo(x1, y1);
+                  if (x1 != x2 || y1 != y2) p.lineTo(x2, y2);
+                  return new GestureDescription.StrokeDescription(p, 0, ms);
+              }
+
+              private boolean gesto(GestureDescription.StrokeDescription trazo) {
+                  final CountDownLatch espera = new CountDownLatch(1);
+                  final boolean[] listo = new boolean[1];
+                  GestureDescription g = new GestureDescription.Builder().addStroke(trazo).build();
+                  boolean enviado = svc.dispatchGesture(g, new AccessibilityService.GestureResultCallback() {
+                      @Override
+                      public void onCompleted(GestureDescription d) {
+                          listo[0] = true;
+                          espera.countDown();
+                      }
+
+                      @Override
+                      public void onCancelled(GestureDescription d) {
+                          espera.countDown();
+                      }
+                  }, principal);
+                  if (!enviado) return false;
+                  try {
+                      espera.await(4, TimeUnit.SECONDS);
+                  } catch (InterruptedException e) {
+                      Thread.currentThread().interrupt();
+                  }
+                  return listo[0];
+              }
+
+              private JSONObject tap(float x, float y) {
+                  if (x < 0 || y < 0) return error("Faltan las coordenadas x e y.");
+                  return gesto(punto(x, y, x, y, 60)) ? ok() : error("No pude tocar ese punto.");
+              }
+
+              private JSONObject deslizar(String dir) {
+                  DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+                  float w = dm.widthPixels, h = dm.heightPixels, cx = w / 2, cy = h / 2;
+                  String d = norm(dir);
+                  boolean hecho;
+                  switch (d) {
+                      case "arriba":
+                          hecho = gesto(punto(cx, h * 0.72f, cx, h * 0.28f, 320));
+                          break;
+                      case "abajo":
+                          hecho = gesto(punto(cx, h * 0.28f, cx, h * 0.72f, 320));
+                          break;
+                      case "izquierda":
+                          hecho = gesto(punto(w * 0.8f, cy, w * 0.2f, cy, 320));
+                          break;
+                      case "derecha":
+                          hecho = gesto(punto(w * 0.2f, cy, w * 0.8f, cy, 320));
+                          break;
+                      default:
+                          return error("Dirección desconocida: " + dir);
+                  }
+                  return hecho ? ok() : error("No pude deslizar.");
+              }
+
+              private JSONObject global(String accion) {
+                  int a;
+                  switch (norm(accion)) {
+                      case "atras":
+                          a = AccessibilityService.GLOBAL_ACTION_BACK;
+                          break;
+                      case "inicio":
+                          a = AccessibilityService.GLOBAL_ACTION_HOME;
+                          break;
+                      case "recientes":
+                          a = AccessibilityService.GLOBAL_ACTION_RECENTS;
+                          break;
+                      case "notificaciones":
+                          a = AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS;
+                          break;
+                      case "ajustes rapidos":
+                          a = AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS;
+                          break;
+                      case "bloquear":
+                          if (Build.VERSION.SDK_INT < 28) return error("Bloquear la pantalla necesita Android 9 o más.");
+                          a = AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN;
+                          break;
+                      case "captura sistema":
+                          if (Build.VERSION.SDK_INT < 28) return error("La captura del sistema necesita Android 9 o más.");
+                          a = AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT;
+                          break;
+                      default:
+                          return error("Acción global desconocida: " + accion);
+                  }
+                  return svc.performGlobalAction(a) ? ok() : error("El sistema no aceptó la acción.");
+              }
+
+              // ---------- abrir una app (sin ADB) ----------
+              private JSONObject abrirApp(String paquete, String nombre) {
+                  PackageManager pm = svc.getPackageManager();
+                  String pkg = paquete == null ? "" : paquete.trim();
+                  String etiqueta = "";
+                  if (pkg.isEmpty()) {
+                      String q = norm(nombre);
+                      if (q.isEmpty()) return error("Falta el nombre o el paquete de la app.");
+                      int mejor = 0;
+                      for (ApplicationInfo ai : pm.getInstalledApplications(0)) {
+                          if (pm.getLaunchIntentForPackage(ai.packageName) == null) continue;
+                          String lab = cs(pm.getApplicationLabel(ai));
+                          int pt = Coincidencia.puntaje(norm(lab), q, false);
+                          if (pt > mejor) {
+                              mejor = pt;
+                              pkg = ai.packageName;
+                              etiqueta = lab;
+                          }
+                      }
+                      if (pkg.isEmpty() || mejor < Coincidencia.MINIMO) return error("No encontré ninguna app llamada «" + nombre + "».");
+                  }
+                  Intent i = pm.getLaunchIntentForPackage(pkg);
+                  if (i == null) return error("Esa app no se puede abrir (" + pkg + ").");
+                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  try {
+                      svc.startActivity(i);
+                  } catch (RuntimeException e) {
+                      return error("El sistema no me dejó abrirla: " + e.getMessage());
+                  }
+                  return ok("detalle", "abrí " + (etiqueta.isEmpty() ? pkg : etiqueta), "paquete", pkg);
+              }
+
+              // ---------- esperar a que aparezca un texto ----------
+              private JSONObject esperarTexto(String texto, int segundos) throws InterruptedException {
+                  String q = norm(texto);
+                  if (q.isEmpty()) {
+                      pausa(Math.min(10, segundos) * 1000L);
+                      return ok();
+                  }
+                  long fin = System.currentTimeMillis() + segundos * 1000L;
+                  while (true) {
+                      Hallazgo h = buscar(q, false, null);
+                      if (h.nodo != null && h.puntos >= Coincidencia.MINIMO) return ok("detalle", "ya se ve «" + texto + "»");
+                      if (System.currentTimeMillis() >= fin) return error("Esperé " + segundos + " segundos y no apareció «" + texto + "».");
+                      pausa(400);
+                  }
+              }
+
+              // ---------- mantener apretado y arrastrar ----------
+              private JSONObject mantener(String texto, float x, float y, int ms) throws InterruptedException {
+                  long dur = Math.max(500, Math.min(3000, ms));
+                  String q = norm(texto);
+                  if (!q.isEmpty()) {
+                      String malo = prohibido(texto);
+                      if (malo != null) return error("Por seguridad no toco botones de pagos, compras ni borrados («" + malo + "»).");
+                      Hallazgo h = buscar(q, false, null);
+                      if (h.nodo == null || h.puntos < Coincidencia.MINIMO) return error("No encontré «" + texto + "» en la pantalla.");
+                      AccessibilityNodeInfo n = h.nodo;
+                      for (int subidas = 0; n != null && subidas < 8; subidas++, n = n.getParent()) {
+                          if (n.isLongClickable() && n.isEnabled() && n.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) {
+                              return ok("detalle", "mantuve apretado «" + texto + "»");
+                          }
+                      }
+                      Rect r = new Rect();
+                      h.nodo.getBoundsInScreen(r);
+                      x = r.centerX();
+                      y = r.centerY();
+                  }
+                  if (x < 0 || y < 0) return error("Faltan el texto o las coordenadas x e y.");
+                  return gesto(punto(x, y, x, y, dur)) ? ok("detalle", "mantuve apretado el punto") : error("No pude mantener apretado ahí.");
+              }
+
+              private JSONObject arrastrar(float x1, float y1, float x2, float y2, int ms) {
+                  DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+                  if (x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0) return error("Faltan las coordenadas x1, y1, x2 e y2.");
+                  if (x1 > dm.widthPixels || x2 > dm.widthPixels || y1 > dm.heightPixels || y2 > dm.heightPixels) return error("Esas coordenadas quedan fuera de la pantalla.");
+                  long dur = Math.max(150, Math.min(3000, ms));
+                  return gesto(punto(x1, y1, x2, y2, dur)) ? ok() : error("No pude arrastrar.");
+              }
+
+              // ---------- captura de pantalla (Android 11 o más) ----------
+              private JSONObject captura(int anchoMax) {
+                  if (Build.VERSION.SDK_INT < 30) return error("Las capturas por la APK necesitan Android 11 o más.");
+                  final CountDownLatch espera = new CountDownLatch(1);
+                  final Bitmap[] resultado = new Bitmap[1];
+                  final String[] fallo = new String[1];
+                  try {
+                      svc.takeScreenshot(Display.DEFAULT_DISPLAY, svc.getMainExecutor(), new AccessibilityService.TakeScreenshotCallback() {
+                          @Override
+                          public void onSuccess(AccessibilityService.ScreenshotResult r) {
+                              try {
+                                  HardwareBuffer hb = r.getHardwareBuffer();
+                                  Bitmap hw = Bitmap.wrapHardwareBuffer(hb, r.getColorSpace());
+                                  if (hw != null) resultado[0] = hw.copy(Bitmap.Config.ARGB_8888, false);
+                                  hb.close();
+                              } catch (RuntimeException e) {
+                                  fallo[0] = String.valueOf(e);
+                              }
+                              espera.countDown();
+                          }
+
+                          @Override
+                          public void onFailure(int codigo) {
+                              fallo[0] = "código " + codigo + (codigo == 3 ? " (muy seguido: esperá un segundo)" : "");
+                              espera.countDown();
+                          }
+                      });
+                      if (!espera.await(6, TimeUnit.SECONDS)) return error("Android tardó demasiado en entregar la captura.");
+                  } catch (RuntimeException e) {
+                      return error("No pude sacar la captura: " + e);
+                  } catch (InterruptedException e) {
+                      Thread.currentThread().interrupt();
+                      return error("Captura interrumpida.");
+                  }
+                  Bitmap b = resultado[0];
+                  if (b == null) return error("Android no entregó la captura" + (fallo[0] == null ? "" : " (" + fallo[0] + ")") + ". Si la pantalla es protegida (bancos, claves), no se puede.");
+                  int w = b.getWidth(), h = b.getHeight(), mayor = Math.max(w, h);
+                  if (mayor > anchoMax) {
+                      float k = anchoMax / (float) mayor;
+                      b = Bitmap.createScaledBitmap(b, Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), true);
+                  }
+                  ByteArrayOutputStream o = new ByteArrayOutputStream();
+                  b.compress(Bitmap.CompressFormat.JPEG, 72, o);
+                  return ok("mime", "image/jpeg", "ancho", b.getWidth(), "alto", b.getHeight(), "imagen", Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP));
+              }
+
+              // ---------- escribir ----------
+              private JSONObject escribir(String texto, boolean reemplazar) throws InterruptedException {
+                  if (texto.isEmpty()) return error("Falta el texto a escribir.");
+                  AccessibilityNodeInfo campo = null;
+                  for (AccessibilityNodeInfo r : raices()) {
+                      AccessibilityNodeInfo f = r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                      if (f != null && f.isEditable()) {
+                          campo = f;
+                          break;
+                      }
+                  }
+                  if (campo == null) {
+                      final AccessibilityNodeInfo[] hallado = new AccessibilityNodeInfo[1];
+                      for (AccessibilityNodeInfo r : raices()) {
+                          recorrer(r, 0, new int[1], n -> {
+                              if (n.isEditable() && n.isVisibleToUser() && !n.isPassword()) {
+                                  hallado[0] = n;
+                                  return true;
+                              }
+                              return false;
+                          });
+                          if (hallado[0] != null) break;
+                      }
+                      campo = hallado[0];
+                      if (campo != null) {
+                          campo.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                          campo.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                          pausa(300);
+                      }
+                  }
+                  if (campo == null) return error("No veo ningún campo de texto en la pantalla.");
+                  if (campo.isPassword()) return error("Es un campo de contraseña: ahí no escribo.");
+                  String actual = campo.isShowingHintText() ? "" : cs(campo.getText());
+                  String nuevo = reemplazar ? texto : actual + texto;
+                  Bundle args = new Bundle();
+                  args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, nuevo);
+                  boolean hecho = campo.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+                  if (!hecho) { // plan B: portapapeles + pegar
+                      ClipboardManager cm = (ClipboardManager) svc.getSystemService(Context.CLIPBOARD_SERVICE);
+                      if (cm != null) {
+                          cm.setPrimaryClip(ClipData.newPlainText("elliot", texto));
+                          if (reemplazar && !actual.isEmpty()) {
+                              Bundle sel = new Bundle();
+                              sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0);
+                              sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, actual.length());
+                              campo.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel);
+                          }
+                          hecho = campo.performAction(AccessibilityNodeInfo.ACTION_PASTE);
+                      }
+                  }
+                  return hecho ? ok("detalle", "escrito") : error("La app no me dejó escribir ahí.");
+              }
+          }
+          FIN_ARCHIVO
+          mkdir -p "$(dirname app/src/main/java/com/fidel/elliot/Burbuja.java)"
+          cat > app/src/main/java/com/fidel/elliot/Burbuja.java <<'FIN_ARCHIVO'
+          package com.fidel.elliot;
+
+          import android.accessibilityservice.AccessibilityService;
+          import android.graphics.PixelFormat;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.util.DisplayMetrics;
+          import android.view.Gravity;
+          import android.view.MotionEvent;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.widget.Button;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+
+          /**
+           * La burbuja flotante «E»: tocarla abre Elliot, arrastrarla la mueve y mantenerla apretada abre un menú circular.
+           * También dibuja la tarjeta con la respuesta y el diálogo «¿Lo hago?». Todo en ventanas de accesibilidad (sin permiso extra).
+           */
+          final class Burbuja {
+              interface Respuesta {
+                  void dar(boolean si);
+              }
+
+              private final ElliotServicio svc;
+              private final Handler principal = new Handler(Looper.getMainLooper());
+              private WindowManager wm;
+              private TextView vista;
+              private WindowManager.LayoutParams lp;
+              private View tarjeta;
+              private View confirmacion;
+              private View menu;
+              private final Runnable cerrarTarjeta = this::quitarTarjeta;
+              private final Runnable cerrarMenu = this::quitarMenu;
+
+              Burbuja(ElliotServicio s) {
+                  svc = s;
+              }
+
+              boolean visible() {
+                  return vista != null;
+              }
+
+              private int dp(int v) {
+                  return Math.round(v * svc.getResources().getDisplayMetrics().density);
+              }
+
+              private static GradientDrawable fondo(int relleno, int borde, int radioPx, boolean ovalo, int bordePx) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setShape(ovalo ? GradientDrawable.OVAL : GradientDrawable.RECTANGLE);
+                  if (!ovalo) g.setCornerRadius(radioPx);
+                  g.setColor(relleno);
+                  g.setStroke(bordePx, borde);
+                  return g;
+              }
+
+              private WindowManager.LayoutParams ventana(int ancho, int alto, int flags) {
+                  return new WindowManager.LayoutParams(ancho, alto, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                          flags | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+              }
+
+              private void quitar(View v) {
+                  if (v == null || wm == null) return;
+                  try {
+                      wm.removeView(v);
+                  } catch (RuntimeException e) {
+                      // ya no estaba
+                  }
+              }
+
+              // ---------- la burbuja ----------
+              void mostrar() {
+                  principal.post(() -> {
+                      if (vista != null) return;
+                      try {
+                          wm = (WindowManager) svc.getSystemService(android.content.Context.WINDOW_SERVICE);
+                          final TextView tv = new TextView(svc);
+                          tv.setText("E");
+                          tv.setTextColor(0xFF00E5FF);
+                          tv.setTextSize(22);
+                          tv.setTypeface(Typeface.DEFAULT_BOLD);
+                          tv.setGravity(Gravity.CENTER);
+                          tv.setBackground(fondo(0xE60B1020, 0xFF00E5FF, 0, true, dp(2)));
+                          lp = ventana(dp(54), dp(54), WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+                          lp.gravity = Gravity.TOP | Gravity.START;
+                          lp.x = Cfg.posX(svc);
+                          lp.y = Cfg.posY(svc);
+                          tv.setOnTouchListener(new View.OnTouchListener() {
+                              private float ix, iy;
+                              private int x0, y0;
+                              private boolean movio, larga;
+                              private final Runnable alMantener = () -> {
+                                  larga = true;
+                                  abrirMenu();
+                              };
+
+                              @Override
+                              public boolean onTouch(View v, MotionEvent e) {
+                                  switch (e.getActionMasked()) {
+                                      case MotionEvent.ACTION_DOWN:
+                                          x0 = lp.x;
+                                          y0 = lp.y;
+                                          ix = e.getRawX();
+                                          iy = e.getRawY();
+                                          movio = false;
+                                          larga = false;
+                                          principal.postDelayed(alMantener, 480);
+                                          return true;
+                                      case MotionEvent.ACTION_MOVE:
+                                          if (larga) return true;
+                                          float mx = e.getRawX() - ix, my = e.getRawY() - iy;
+                                          if (Math.abs(mx) > dp(6) || Math.abs(my) > dp(6)) {
+                                              movio = true;
+                                              principal.removeCallbacks(alMantener);
+                                          }
+                                          if (movio) {
+                                              lp.x = (int) (x0 + mx);
+                                              lp.y = (int) (y0 + my);
+                                              wm.updateViewLayout(v, lp);
+                                          }
+                                          return true;
+                                      case MotionEvent.ACTION_UP:
+                                      case MotionEvent.ACTION_CANCEL:
+                                          principal.removeCallbacks(alMantener);
+                                          if (larga) return true;
+                                          if (movio) Cfg.pos(svc, lp.x, lp.y);
+                                          else if (e.getActionMasked() == MotionEvent.ACTION_UP) Cfg.abrirElliot(svc);
+                                          return true;
+                                      default:
+                                          return false;
+                                  }
+                              }
+                          });
+                          wm.addView(tv, lp);
+                          vista = tv;
+                      } catch (RuntimeException e) {
+                          vista = null; // sin ventana: el resto de las manos sigue andando
+                      }
+                  });
+              }
+
+              void ocultar() {
+                  principal.post(() -> {
+                      quitarTarjeta();
+                      quitarConfirmacion();
+                      quitarMenu();
+                      if (vista == null) return;
+                      quitar(vista);
+                      vista = null;
+                  });
+              }
+
+              /** Cambia lo que dice la burbuja («E» normal, «🎤» escuchando, «…» pensando). */
+              void estado(final String t) {
+                  principal.post(() -> {
+                      if (vista != null) vista.setText(t);
+                  });
+              }
+
+              // ---------- tarjeta con texto ----------
+              /** Muestra un mensaje junto a la burbuja. ms = 0 lo deja hasta que se toque o se reemplace. */
+              void tarjeta(final String texto, final long ms) {
+                  principal.post(() -> {
+                      if (wm == null) return;
+                      quitarTarjeta();
+                      DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+                      int ancho = (int) (dm.widthPixels * 0.82f);
+                      TextView tv = new TextView(svc);
+                      tv.setText(texto);
+                      tv.setTextColor(0xFFFFFFFF);
+                      tv.setTextSize(15);
+                      tv.setMaxLines(9);
+                      tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                      tv.setPadding(dp(14), dp(10), dp(14), dp(10));
+                      tv.setBackground(fondo(0xF00B1020, 0xFF00E5FF, dp(14), false, dp(1)));
+                      tv.setOnClickListener(v -> quitarTarjeta());
+                      WindowManager.LayoutParams p = ventana(ancho, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+                      p.gravity = Gravity.TOP | Gravity.START;
+                      int cx = lp != null ? lp.x + dp(27) : dm.widthPixels / 2;
+                      p.x = Math.max(dp(8), Math.min(dm.widthPixels - ancho - dp(8), cx - ancho / 2));
+                      boolean abajo = lp != null && lp.y > dm.heightPixels / 2;
+                      p.y = lp == null ? dp(120) : (abajo ? Math.max(dp(8), lp.y - dp(190)) : lp.y + dp(62));
+                      try {
+                          wm.addView(tv, p);
+                          tarjeta = tv;
+                          principal.removeCallbacks(cerrarTarjeta);
+                          if (ms > 0) principal.postDelayed(cerrarTarjeta, ms);
+                      } catch (RuntimeException e) {
+                          tarjeta = null;
+                      }
+                  });
+              }
+
+              void quitarTarjetaYa() {
+                  principal.post(this::quitarTarjeta);
+              }
+
+              private void quitarTarjeta() {
+                  principal.removeCallbacks(cerrarTarjeta);
+                  quitar(tarjeta);
+                  tarjeta = null;
+              }
+
+              // ---------- diálogo Sí / No ----------
+              void confirmar(final String texto, final Respuesta r) {
+                  principal.post(() -> {
+                      if (wm == null) {
+                          r.dar(false);
+                          return;
+                      }
+                      quitarConfirmacion();
+                      DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+                      int ancho = (int) (dm.widthPixels * 0.86f);
+                      LinearLayout col = new LinearLayout(svc);
+                      col.setOrientation(LinearLayout.VERTICAL);
+                      col.setPadding(dp(18), dp(16), dp(18), dp(14));
+                      col.setBackground(fondo(0xF5060A16, 0xFFFFB74D, dp(16), false, dp(2)));
+                      TextView t = new TextView(svc);
+                      t.setText("¿Lo hago?\n" + texto);
+                      t.setTextColor(0xFFFFFFFF);
+                      t.setTextSize(16);
+                      col.addView(t);
+                      LinearLayout fila = new LinearLayout(svc);
+                      fila.setOrientation(LinearLayout.HORIZONTAL);
+                      fila.setPadding(0, dp(12), 0, 0);
+                      final Button si = new Button(svc);
+                      final Button no = new Button(svc);
+                      si.setText("Sí");
+                      no.setText("No");
+                      si.setAllCaps(false);
+                      no.setAllCaps(false);
+                      View.OnClickListener al = v -> {
+                          quitarConfirmacion();
+                          r.dar(v == si);
+                      };
+                      si.setOnClickListener(al);
+                      no.setOnClickListener(al);
+                      LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                      bp.setMargins(dp(4), 0, dp(4), 0);
+                      fila.addView(si, bp);
+                      fila.addView(no, bp);
+                      col.addView(fila);
+                      WindowManager.LayoutParams p = ventana(ancho, WindowManager.LayoutParams.WRAP_CONTENT, 0);
+                      p.gravity = Gravity.CENTER;
+                      try {
+                          wm.addView(col, p);
+                          confirmacion = col;
+                      } catch (RuntimeException e) {
+                          confirmacion = null;
+                          r.dar(false);
+                      }
+                  });
+              }
+
+              void quitarConfirmacionYa() {
+                  principal.post(this::quitarConfirmacion);
+              }
+
+              private void quitarConfirmacion() {
+                  quitar(confirmacion);
+                  confirmacion = null;
+              }
+
+              // ---------- menú circular ----------
+              private void abrirMenu() {
+                  if (wm == null || lp == null) return;
+                  quitarMenu();
+                  quitarTarjeta();
+                  final DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+                  final int W = dm.widthPixels, H = dm.heightPixels;
+                  final FrameLayout raiz = new FrameLayout(svc);
+                  raiz.setBackgroundColor(0x66000000);
+                  raiz.setOnClickListener(v -> quitarMenu());
+                  final int cx = lp.x + dp(27), cy = lp.y + dp(27);
+                  final boolean haciaDerecha = cx < W / 2;
+                  final String[][] items = {{"🎤", "Hablar"}, {"👁", "Pantalla"}, {"📝", "Resumir"}, {"⏹", "Parar"}, {"🌐", "Elliot"}};
+                  final double[] grados = {-72, -36, 0, 36, 72};
+                  final int radio = dp(118), caja = dp(76), circulo = dp(52);
+                  for (int i = 0; i < items.length; i++) {
+                      final int cual = i;
+                      double a = Math.toRadians(grados[i]);
+                      double dx = Math.cos(a) * radio * (haciaDerecha ? 1 : -1);
+                      double dy = Math.sin(a) * radio;
+                      int x = (int) Math.max(dp(4), Math.min(W - caja - dp(4), cx + dx - caja / 2.0));
+                      int y = (int) Math.max(dp(4), Math.min(H - caja - dp(4), cy + dy - circulo / 2.0));
+                      LinearLayout it = new LinearLayout(svc);
+                      it.setOrientation(LinearLayout.VERTICAL);
+                      it.setGravity(Gravity.CENTER_HORIZONTAL);
+                      TextView c = new TextView(svc);
+                      c.setText(items[i][0]);
+                      c.setTextSize(22);
+                      c.setTextColor(0xFF00E5FF);
+                      c.setGravity(Gravity.CENTER);
+                      c.setBackground(fondo(0xF00B1020, 0xFF00E5FF, 0, true, dp(2)));
+                      it.addView(c, new LinearLayout.LayoutParams(circulo, circulo));
+                      TextView e = new TextView(svc);
+                      e.setText(items[i][1]);
+                      e.setTextColor(0xFFFFFFFF);
+                      e.setTextSize(12);
+                      e.setGravity(Gravity.CENTER);
+                      it.addView(e, new LinearLayout.LayoutParams(caja, LinearLayout.LayoutParams.WRAP_CONTENT));
+                      it.setOnClickListener(v -> {
+                          quitarMenu();
+                          elegir(cual);
+                      });
+                      FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(caja, LinearLayout.LayoutParams.WRAP_CONTENT);
+                      fp.leftMargin = x;
+                      fp.topMargin = y;
+                      raiz.addView(it, fp);
+                  }
+                  WindowManager.LayoutParams p = ventana(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+                  try {
+                      wm.addView(raiz, p);
+                      menu = raiz;
+                      principal.postDelayed(cerrarMenu, 8000);
+                  } catch (RuntimeException e) {
+                      menu = null;
+                  }
+              }
+
+              private void quitarMenu() {
+                  principal.removeCallbacks(cerrarMenu);
+                  quitar(menu);
+                  menu = null;
+              }
+
+              private void elegir(int cual) {
+                  switch (cual) {
+                      case 0:
+                          Habla.escuchar(svc);
+                          break;
+                      case 1:
+                          // un instante para que el menú desaparezca y se vea la pantalla de la otra app
+                          principal.postDelayed(() -> Habla.pedir(svc, "¿Qué hay en la pantalla ahora?"), 350);
+                          break;
+                      case 2:
+                          principal.postDelayed(() -> Habla.pedir(svc, "Resumí en pocas frases lo que hay en esta pantalla"), 350);
+                          break;
+                      case 3:
+                          Habla.parar(svc);
+                          break;
+                      default:
+                          if (!Cfg.abrirElliot(svc)) tarjeta("No pude abrir el navegador.", 4000);
+                          break;
+                  }
+              }
+          }
+          FIN_ARCHIVO
+          mkdir -p "$(dirname app/src/main/java/com/fidel/elliot/MainActivity.java)"
+          cat > app/src/main/java/com/fidel/elliot/MainActivity.java <<'FIN_ARCHIVO'
+          package com.fidel.elliot;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.ClipData;
+          import android.content.ClipboardManager;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.provider.Settings;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.widget.Button;
+          import android.widget.EditText;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.Switch;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          /** Pantalla de la APK: estado, activar accesibilidad, copiar el código de vinculación y ajustes de la burbuja. */
+          public class MainActivity extends Activity {
+              private TextView estado;
+              private TextView estadoMic;
+              private EditText urlCampo;
+              private final Handler principal = new Handler(Looper.getMainLooper());
+
+              private int dp(int v) {
+                  return Math.round(v * getResources().getDisplayMetrics().density);
+              }
+
+              private TextView texto(String t, int sp, int color, boolean negrita) {
+                  TextView tv = new TextView(this);
+                  tv.setText(t);
+                  tv.setTextSize(sp);
+                  tv.setTextColor(color);
+                  if (negrita) tv.setTypeface(Typeface.DEFAULT_BOLD);
+                  tv.setPadding(0, dp(6), 0, dp(6));
+                  return tv;
+              }
+
+              private Button boton(String t, View.OnClickListener al) {
+                  Button b = new Button(this);
+                  b.setText(t);
+                  b.setAllCaps(false);
+                  b.setOnClickListener(al);
+                  return b;
+              }
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  ScrollView sv = new ScrollView(this);
+                  sv.setBackgroundColor(0xFF05070F);
+                  LinearLayout col = new LinearLayout(this);
+                  col.setOrientation(LinearLayout.VERTICAL);
+                  col.setPadding(dp(20), dp(24), dp(20), dp(32));
+                  sv.addView(col);
+
+                  TextView titulo = texto("Elliot · Manos  v3", 26, 0xFF00E5FF, true);
+                  titulo.setGravity(Gravity.START);
+                  col.addView(titulo);
+                  col.addView(texto("Le da manos a Elliot: toca botones y escribe dentro de otras apps, y deja una burbuja «E»: tocala para abrir Elliot, "
+                          + "mantenela apretada para el menú circular (Hablar, Pantalla, Resumir, Parar, Elliot). Elliot también puede abrir apps, tocar, mantener, arrastrar, esperar textos y sacar capturas. Todo pasa dentro de tu tablet; "
+                          + "solo el reconocimiento de voz de Android puede usar internet.", 14, 0xFFB8C4D9, false));
+
+                  estado = texto("", 16, Color.WHITE, true);
+                  col.addView(estado);
+
+                  col.addView(texto("Paso 1", 15, 0xFF00E5FF, true));
+                  col.addView(texto("Activá «Elliot (manos)» en Accesibilidad → Apps instaladas (o Servicios descargados). Android te va a mostrar un aviso: es normal, "
+                          + "el servicio necesita ver la pantalla para poder tocar botones.", 13, 0xFFB8C4D9, false));
+                  col.addView(boton("1. Abrir los ajustes de accesibilidad", v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
+
+                  col.addView(texto("Paso 2", 15, 0xFF00E5FF, true));
+                  col.addView(texto("Copiá el código, abrí Elliot → Ajustes → Modelos y conexiones → «Manos de Elliot» y tocá «Vincular».", 13, 0xFFB8C4D9, false));
+                  col.addView(boton("2. Copiar código de vinculación", v -> {
+                      ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                      if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Elliot", Cfg.codigoVinculacion(this)));
+                      Toast.makeText(this, "Código copiado", Toast.LENGTH_SHORT).show();
+                  }));
+                  TextView codigo = texto(Cfg.codigoVinculacion(this), 12, 0xFF7C8AA5, false);
+                  codigo.setTextIsSelectable(true);
+                  col.addView(codigo);
+
+
+                  col.addView(texto("Paso 3", 15, 0xFF00E5FF, true));
+                  col.addView(texto("Para hablarle a Elliot desde cualquier app: permití el micrófono. Después mantené apretada la burbuja «E» y tocá «Hablar».", 13, 0xFFB8C4D9, false));
+                  estadoMic = texto("", 14, Color.WHITE, true);
+                  col.addView(estadoMic);
+                  col.addView(boton("3. Dar permiso del micrófono", v -> {
+                      if (Habla.tienePermiso(this)) {
+                          Toast.makeText(this, "El micrófono ya está permitido", Toast.LENGTH_SHORT).show();
+                      } else {
+                          requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 7);
+                      }
+                  }));
+
+                  col.addView(texto("Burbuja y dirección de Elliot", 15, 0xFF00E5FF, true));
+                  Switch sw = new Switch(this);
+                  sw.setText("Burbuja flotante «E»");
+                  sw.setTextColor(Color.WHITE);
+                  sw.setChecked(Cfg.burbuja(this));
+                  sw.setOnCheckedChangeListener((vista, marcado) -> {
+                      Cfg.burbuja(this, marcado);
+                      ElliotServicio s = ElliotServicio.instancia;
+                      if (s != null) s.burbujaActualizar();
+                  });
+                  col.addView(sw);
+                  urlCampo = new EditText(this);
+                  urlCampo.setText(Cfg.url(this));
+                  urlCampo.setTextColor(Color.WHITE);
+                  urlCampo.setSingleLine(true);
+                  urlCampo.setHint(Cfg.URL_DEFECTO);
+                  col.addView(urlCampo);
+                  col.addView(texto("Es la dirección que abre la burbuja. Tiene que ser la misma con la que abrís Elliot normalmente (localhost o 127.0.0.1).", 12, 0xFF7C8AA5, false));
+                  col.addView(boton("Guardar dirección", v -> {
+                      Cfg.url(this, urlCampo.getText().toString());
+                      Toast.makeText(this, "Guardado", Toast.LENGTH_SHORT).show();
+                  }));
+                  col.addView(boton("Probar conexión con Elliot", v -> {
+                      final Context app = getApplicationContext();
+                      Thread t = new Thread(() -> {
+                          String m;
+                          try {
+                              Elliot.llamar(app, "GET", "/api/apk_pendiente", null, 5000);
+                              m = "✓ Elliot responde y la vinculación es correcta";
+                          } catch (Elliot.Fallo e) {
+                              m = "⚠ " + e.getMessage();
+                          }
+                          final String msg = m;
+                          principal.post(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+                      }, "elliot-prueba");
+                      t.setDaemon(true);
+                      t.start();
+                  }));
+                  col.addView(boton("Abrir Elliot ahora", v -> {
+                      Cfg.url(this, urlCampo.getText().toString());
+                      if (!Cfg.abrirElliot(this)) Toast.makeText(this, "No pude abrir el navegador", Toast.LENGTH_LONG).show();
+                  }));
+                  setContentView(sv);
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  actualizar();
+                  principal.postDelayed(this::actualizar, 1200); // el servicio tarda un instante en conectarse al activarlo
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int pedido, String[] permisos, int[] resultados) {
+                  super.onRequestPermissionsResult(pedido, permisos, resultados);
+                  actualizar();
+              }
+
+              private void actualizar() {
+                  boolean mic = Habla.tienePermiso(this);
+                  estadoMic.setText(mic ? "● Micrófono permitido" : "○ Falta el permiso del micrófono: hacé el paso 3");
+                  estadoMic.setTextColor(mic ? 0xFF3DDC84 : 0xFFFFB74D);
+                  boolean activo = ElliotServicio.instancia != null;
+                  estado.setText(activo ? "● Servicio ACTIVO: Elliot ya puede usar las manos" : "○ Servicio apagado: hacé el paso 1");
+                  estado.setTextColor(activo ? 0xFF3DDC84 : 0xFFFFB74D);
+              }
+          }
+          FIN_ARCHIVO
+          mkdir -p "$(dirname app/src/main/java/com/fidel/elliot/Coincidencia.java)"
+          cat > app/src/main/java/com/fidel/elliot/Coincidencia.java <<'FIN_ARCHIVO'
+          package com.fidel.elliot;
+
+          import java.text.Normalizer;
+          import java.util.Locale;
+
+          /** Lógica pura (sin Android) para comparar lo que pide Elliot con las etiquetas que hay en pantalla. */
+          final class Coincidencia {
+              /** Puntaje mínimo para considerar que algo «coincide». */
+              static final int MINIMO = 20;
+
+              private Coincidencia() {}
+
+              /** Minúsculas, sin acentos ni signos, con espacios simples. */
+              static String norm(String s) {
+                  if (s == null) return "";
+                  String n = Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}+", "");
+                  n = n.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", " ").trim();
+                  return n;
+              }
+
+              /**
+               * Qué tan bien coincide una etiqueta con lo buscado (ambos ya normalizados).
+               * 100 exacto, ~85 empieza con, ~75 palabra completa adentro, ~60 contiene, 20–50 solapamiento de palabras, 0 nada.
+               */
+              static int puntaje(String campo, String buscado, boolean exacto) {
+                  if (campo.isEmpty() || buscado.isEmpty()) return 0;
+                  if (campo.equals(buscado)) return 100;
+                  if (exacto) return 0;
+                  int penal = Math.min(15, campo.length() / 12); // entre dos parecidos, gana la etiqueta más corta
+                  if (campo.startsWith(buscado)) return 85 - penal;
+                  if ((" " + campo + " ").contains(" " + buscado + " ")) return 75 - penal;
+                  if (campo.contains(buscado)) return 60 - penal;
+                  String[] pedidas = buscado.split(" ");
+                  String[] palabras = campo.split(" ");
+                  int total = 0;
+                  int aciertos = 0;
+                  for (String w : pedidas) {
+                      if (w.length() < 2) continue;
+                      total++;
+                      for (String x : palabras) {
+                          if (x.equals(w) || (w.length() >= 4 && x.startsWith(w))) {
+                              aciertos++;
+                              break;
+                          }
+                      }
+                  }
+                  if (total == 0 || aciertos == 0) return 0;
+                  double fraccion = aciertos / (double) total;
+                  if (fraccion < 0.6) return 0;
+                  return (int) (20 + fraccion * 30) - penal / 3;
+              }
+
+              /** Parte final de un id de vista («com.app:id/boton_play» → «boton play»). */
+              static String idCorto(String id) {
+                  if (id == null) return "";
+                  int i = id.lastIndexOf('/');
+                  return norm(i >= 0 ? id.substring(i + 1) : id);
+              }
+          }
+          FIN_ARCHIVO
+          mkdir -p "$(dirname app/src/main/java/com/fidel/elliot/Elliot.java)"
+          cat > app/src/main/java/com/fidel/elliot/Elliot.java <<'FIN_ARCHIVO'
+          package com.fidel.elliot;
+
+          import android.content.Context;
+          import android.net.Uri;
+          import java.io.ByteArrayOutputStream;
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.net.ConnectException;
+          import java.net.HttpURLConnection;
+          import java.net.SocketTimeoutException;
+          import java.net.URL;
+          import org.json.JSONException;
+          import org.json.JSONObject;
+
+          /** Cliente HTTP chico: la APK le habla a Elliot (que corre en Termux, en esta misma tablet) con el código de vinculación. */
+          final class Elliot {
+              private Elliot() {}
+
+              /** Una respuesta con mensaje listo para mostrar si algo salió mal. */
+              static final class Fallo extends IOException {
+                  Fallo(String m) {
+                      super(m);
+                  }
+              }
+
+              static JSONObject llamar(Context c, String metodo, String ruta, JSONObject cuerpo, int lecturaMs) throws Fallo {
+                  HttpURLConnection h = null;
+                  try {
+                      Uri u = Uri.parse(Cfg.url(c));
+                      if (u.getScheme() == null || u.getAuthority() == null) throw new Fallo("La dirección de Elliot no es válida (revisala en la app).");
+                      h = (HttpURLConnection) new URL(u.getScheme() + "://" + u.getAuthority() + ruta).openConnection();
+                      h.setConnectTimeout(4000);
+                      h.setReadTimeout(lecturaMs);
+                      h.setRequestMethod(metodo);
+                      h.setRequestProperty("X-Token", Cfg.token(c));
+                      if (cuerpo != null) {
+                          byte[] b = cuerpo.toString().getBytes("UTF-8");
+                          h.setDoOutput(true);
+                          h.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                          h.setFixedLengthStreamingMode(b.length);
+                          OutputStream o = h.getOutputStream();
+                          o.write(b);
+                          o.close();
+                      }
+                      int code = h.getResponseCode();
+                      if (code == 401 || code == 403) throw new Fallo("Elliot no reconoce esta APK: volvé a vincular el código en Ajustes de Elliot.");
+                      InputStream in = code >= 400 ? h.getErrorStream() : h.getInputStream();
+                      String txt = in == null ? "" : leer(in);
+                      try {
+                          return new JSONObject(txt.isEmpty() ? "{}" : txt);
+                      } catch (JSONException e) {
+                          throw new Fallo("Elliot respondió algo que no entiendo (código " + code + ").");
+                      }
+                  } catch (ConnectException e) {
+                      throw new Fallo("Elliot no está corriendo en Termux (o la dirección es otra).");
+                  } catch (SocketTimeoutException e) {
+                      throw new Fallo("Elliot tardó demasiado en responder.");
+                  } catch (Fallo e) {
+                      throw e;
+                  } catch (IOException e) {
+                      if (String.valueOf(e.getMessage()).contains("Cleartext")) throw new Fallo("La dirección de Elliot tiene que ser localhost o 127.0.0.1 (cambiala en la app).");
+                      throw new Fallo("No pude hablar con Elliot: " + (e.getMessage() == null ? "error de red" : e.getMessage()));
+                  } finally {
+                      if (h != null) h.disconnect();
+                  }
+              }
+
+              private static String leer(InputStream in) throws IOException {
+                  ByteArrayOutputStream b = new ByteArrayOutputStream();
+                  byte[] buf = new byte[4096];
+                  int n;
+                  long total = 0;
+                  while ((n = in.read(buf)) > 0 && (total += n) < 2_000_000) b.write(buf, 0, n);
+                  in.close();
+                  return b.toString("UTF-8");
+              }
+          }
+          FIN_ARCHIVO
+          mkdir -p "$(dirname app/src/main/java/com/fidel/elliot/Habla.java)"
+          cat > app/src/main/java/com/fidel/elliot/Habla.java <<'FIN_ARCHIVO'
+          package com.fidel.elliot;
+
+          import android.Manifest;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.speech.RecognitionListener;
+          import android.speech.RecognizerIntent;
+          import android.speech.SpeechRecognizer;
+          import android.speech.tts.TextToSpeech;
+          import java.util.ArrayList;
+          import java.util.Locale;
+          import java.util.concurrent.atomic.AtomicBoolean;
+          import org.json.JSONException;
+          import org.json.JSONObject;
+
+          /** Hablarle a Elliot desde cualquier app: escucha, manda el texto a Elliot, muestra la respuesta y la lee en voz alta. */
+          final class Habla {
+              private static final Handler UI = new Handler(Looper.getMainLooper());
+              private static TextToSpeech tts;
+              private static boolean ttsListo;
+              private static String ttsPendiente;
+              private static SpeechRecognizer rec;
+              private static final AtomicBoolean ocupado = new AtomicBoolean(false);
+              private static boolean yaProbeActividad;
+
+              private Habla() {}
+
+              private static Burbuja burbuja() {
+                  ElliotServicio s = ElliotServicio.instancia;
+                  return s == null ? null : s.burbuja();
+              }
+
+              private static void tarjeta(String t, long ms) {
+                  Burbuja b = burbuja();
+                  if (b != null) b.tarjeta(t, ms);
+              }
+
+              private static void estado(String t) {
+                  Burbuja b = burbuja();
+                  if (b != null) b.estado(t);
+              }
+
+              static boolean tienePermiso(Context c) {
+                  return c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+              }
+
+              // ---------- escuchar ----------
+              /** Empieza a escuchar. Se llama desde el hilo principal (menú de la burbuja). */
+              static void escuchar(final Context c) {
+                  detenerVoz();
+                  if (ocupado.get()) {
+                      tarjeta("Todavía estoy con tu pedido anterior.", 3000);
+                      return;
+                  }
+                  if (!tienePermiso(c)) {
+                      tarjeta("Falta el permiso del micrófono. Abrí «Elliot Manos» y tocá el paso 3.", 6000);
+                      abrirApp(c);
+                      return;
+                  }
+                  if (!SpeechRecognizer.isRecognitionAvailable(c)) {
+                      lanzarActividad(c);
+                      return;
+                  }
+                  try {
+                      if (rec != null) rec.destroy();
+                      rec = SpeechRecognizer.createSpeechRecognizer(c);
+                      rec.setRecognitionListener(new RecognitionListener() {
+                          @Override
+                          public void onReadyForSpeech(Bundle p) {
+                              estado("🎤");
+                              tarjeta("Escuchando…", 0);
+                          }
+
+                          @Override
+                          public void onBeginningOfSpeech() {}
+
+                          @Override
+                          public void onRmsChanged(float rms) {}
+
+                          @Override
+                          public void onBufferReceived(byte[] b) {}
+
+                          @Override
+                          public void onEndOfSpeech() {
+                              estado("…");
+                          }
+
+                          @Override
+                          public void onError(int codigo) {
+                              estado("E");
+                              liberarRec();
+                              if (codigo == SpeechRecognizer.ERROR_NO_MATCH || codigo == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                                  tarjeta("No te escuché. Probá de nuevo.", 3500);
+                              } else if (codigo == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                                  tarjeta("Falta el permiso del micrófono. Abrí «Elliot Manos» y tocá el paso 3.", 6000);
+                              } else if (!yaProbeActividad) {
+                                  yaProbeActividad = true; // plan B una vez: la pantalla de voz de Google
+                                  lanzarActividad(c);
+                              } else {
+                                  tarjeta("No pude escuchar (error " + codigo + ").", 4000);
+                              }
+                          }
+
+                          @Override
+                          public void onResults(Bundle r) {
+                              estado("E");
+                              ArrayList<String> l = r == null ? null : r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                              liberarRec();
+                              if (l == null || l.isEmpty() || l.get(0).trim().isEmpty()) {
+                                  tarjeta("No te escuché. Probá de nuevo.", 3500);
+                                  return;
+                              }
+                              yaProbeActividad = false;
+                              pedir(c, l.get(0).trim());
+                          }
+
+                          @Override
+                          public void onPartialResults(Bundle r) {
+                              ArrayList<String> l = r == null ? null : r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                              if (l != null && !l.isEmpty() && !l.get(0).isEmpty()) tarjeta("🎤 " + l.get(0), 0);
+                          }
+
+                          @Override
+                          public void onEvent(int t, Bundle p) {}
+                      });
+                      Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                      i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                      i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-AR");
+                      i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+                      i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+                      rec.startListening(i);
+                  } catch (RuntimeException e) {
+                      liberarRec();
+                      lanzarActividad(c);
+                  }
+              }
+
+              private static void liberarRec() {
+                  if (rec != null) {
+                      try {
+                          rec.destroy();
+                      } catch (RuntimeException e) {
+                          // ya estaba liberado
+                      }
+                      rec = null;
+                  }
+              }
+
+              private static void detenerVoz() {
+                  if (tts != null) tts.stop();
+              }
+
+              private static void abrirApp(Context c) {
+                  Intent i = new Intent(c, MainActivity.class);
+                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  try {
+                      c.startActivity(i);
+                  } catch (RuntimeException e) {
+                      // sin pantalla: queda el mensaje de la tarjeta
+                  }
+              }
+
+              /** Plan B: una Activity transparente que usa la pantalla de voz del sistema. */
+              static void lanzarActividad(Context c) {
+                  Intent i = new Intent(c, HablarActivity.class);
+                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  try {
+                      c.startActivity(i);
+                  } catch (RuntimeException e) {
+                      tarjeta("No pude abrir el micrófono en este equipo.", 4000);
+                  }
+              }
+
+              // ---------- mandar el pedido a Elliot ----------
+              /** Manda un texto a Elliot (canal «apk»), muestra y dice la respuesta, y atiende los «¿Lo hago?». Se puede llamar desde cualquier hilo. */
+              static void pedir(final Context c, final String texto) {
+                  final Context app = c.getApplicationContext();
+                  if (!ocupado.compareAndSet(false, true)) {
+                      tarjeta("Todavía estoy con tu pedido anterior.", 3000);
+                      return;
+                  }
+                  estado("…");
+                  tarjeta("Pensando…", 0);
+                  final Thread sondeo = new Thread(() -> sondear(app), "elliot-sondeo");
+                  sondeo.setDaemon(true);
+                  sondeo.start();
+                  Thread t = new Thread(() -> {
+                      String mensaje;
+                      boolean bien = false;
+                      try {
+                          JSONObject cuerpo = new JSONObject();
+                          cuerpo.put("texto", texto);
+                          JSONObject r = Elliot.llamar(app, "POST", "/api/apk_hablar", cuerpo, 75000);
+                          bien = r.optBoolean("ok", false);
+                          mensaje = bien ? r.optString("respuesta", "Listo.") : "⚠ " + r.optString("error", "Elliot no pudo con eso.");
+                      } catch (Elliot.Fallo e) {
+                          mensaje = "⚠ " + e.getMessage();
+                      } catch (JSONException e) {
+                          mensaje = "⚠ Pedido inválido.";
+                      }
+                      ocupado.set(false);
+                      sondeo.interrupt();
+                      Burbuja b = burbuja();
+                      if (b != null) b.quitarConfirmacionYa();
+                      estado("E");
+                      if (mensaje.isEmpty()) mensaje = "Listo.";
+                      tarjeta(mensaje, Math.min(20000, 5000 + mensaje.length() * 45L));
+                      if (bien) decir(app, mensaje);
+                  }, "elliot-pedido");
+                  t.setDaemon(true);
+                  t.start();
+              }
+
+              /** Mientras el pedido corre, mira si Elliot necesita un «sí / no» y lo muestra. */
+              private static void sondear(Context c) {
+                  String visto = null;
+                  while (ocupado.get()) {
+                      try {
+                          Thread.sleep(700);
+                      } catch (InterruptedException e) {
+                          return;
+                      }
+                      try {
+                          JSONObject j = Elliot.llamar(c, "GET", "/api/apk_pendiente", null, 3000);
+                          String p = "";
+                          JSONObject pend = j.optJSONObject("pendiente"); // {"accion":…, "descripcion":…}
+                          if (pend != null) {
+                              p = pend.optString("descripcion", "");
+                              if (p.isEmpty()) p = pend.optString("accion", "");
+                          } else if (!j.isNull("pendiente")) {
+                              p = j.optString("pendiente", "");
+                          }
+                          Burbuja b = burbuja();
+                          if (b == null) continue;
+                          if (!p.isEmpty() && !p.equals(visto)) {
+                              visto = p;
+                              final Context cc = c;
+                              b.confirmar(p, si -> {
+                                  Thread r = new Thread(() -> {
+                                      try {
+                                          Elliot.llamar(cc, "POST", "/api/apk_confirmar", new JSONObject().put("ok", si), 8000);
+                                      } catch (Elliot.Fallo | JSONException e) {
+                                          tarjeta("⚠ No pude mandar tu respuesta a Elliot.", 4000);
+                                      }
+                                  }, "elliot-confirmar");
+                                  r.setDaemon(true);
+                                  r.start();
+                              });
+                          } else if (p.isEmpty() && visto != null) {
+                              visto = null;
+                              b.quitarConfirmacionYa(); // se venció o ya se respondió
+                          }
+                      } catch (Elliot.Fallo e) {
+                          // un tropiezo al consultar no frena el pedido principal
+                      }
+                  }
+              }
+
+              // ---------- frenar al agente ----------
+              /** Le dice «pará» a Elliot sin esperar al pedido que está en curso (el agente de pantalla lo corta al instante). */
+              static void parar(final Context c) {
+                  final Context app = c.getApplicationContext();
+                  tarjeta("Frenando…", 3000);
+                  Thread t = new Thread(() -> {
+                      String m;
+                      try {
+                          JSONObject r = Elliot.llamar(app, "POST", "/api/apk_hablar", new JSONObject().put("texto", "pará"), 12000);
+                          m = r.optBoolean("ok", false) ? r.optString("respuesta", "Frenado.") : "⚠ " + r.optString("error", "No pude frenar.");
+                      } catch (Elliot.Fallo e) {
+                          m = "⚠ " + e.getMessage();
+                      } catch (JSONException e) {
+                          m = "⚠ Pedido inválido.";
+                      }
+                      tarjeta(m, 5000);
+                  }, "elliot-parar");
+                  t.setDaemon(true);
+                  t.start();
+              }
+
+              // ---------- decir en voz alta ----------
+              static void decir(final Context c, String texto) {
+                  final String limpio = texto.replaceAll("https?://\\S+", "").replaceAll("[*_#`>]", "").trim();
+                  if (limpio.isEmpty()) return;
+                  UI.post(() -> {
+                      if (tts == null) {
+                          ttsPendiente = limpio;
+                          tts = new TextToSpeech(c.getApplicationContext(), estado -> {
+                              if (estado != TextToSpeech.SUCCESS) return;
+                              Locale[] pref = {new Locale("es", "AR"), new Locale("es", "ES"), new Locale("es")};
+                              for (Locale l : pref) {
+                                  int r = tts.setLanguage(l);
+                                  if (r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED) {
+                                      ttsListo = true;
+                                      break;
+                                  }
+                              }
+                              if (ttsListo && ttsPendiente != null) {
+                                  tts.speak(ttsPendiente, TextToSpeech.QUEUE_FLUSH, null, "elliot");
+                                  ttsPendiente = null;
+                              }
+                          });
+                      } else if (ttsListo) {
+                          tts.speak(limpio, TextToSpeech.QUEUE_FLUSH, null, "elliot");
+                      }
+                  });
+              }
+          }
+          FIN_ARCHIVO
+          mkdir -p "$(dirname app/src/main/java/com/fidel/elliot/HablarActivity.java)"
+          cat > app/src/main/java/com/fidel/elliot/HablarActivity.java <<'FIN_ARCHIVO'
+          package com.fidel.elliot;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.os.Bundle;
+          import android.speech.RecognizerIntent;
+          import android.widget.Toast;
+          import java.util.ArrayList;
+
+          /** Plan B para hablarle a Elliot: usa la pantalla de voz del sistema (transparente) y manda lo que entendió. */
+          public class HablarActivity extends Activity {
+              private static final int PEDIDO = 77;
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-AR");
+                  i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Hablale a Elliot");
+                  try {
+                      startActivityForResult(i, PEDIDO);
+                  } catch (RuntimeException e) {
+                      Toast.makeText(this, "Este equipo no tiene reconocimiento de voz instalado.", Toast.LENGTH_LONG).show();
+                      finish();
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int pedido, int resultado, Intent datos) {
+                  super.onActivityResult(pedido, resultado, datos);
+                  if (pedido == PEDIDO && resultado == RESULT_OK && datos != null) {
+                      ArrayList<String> l = datos.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                      if (l != null && !l.isEmpty() && !l.get(0).trim().isEmpty()) Habla.pedir(getApplicationContext(), l.get(0).trim());
+                  }
+                  finish();
+              }
+          }
+          FIN_ARCHIVO
+      - name: Firma fija de la APK
+        shell: bash
+        run: |
+          # Usa siempre la misma firma, así cada versión nueva se instala encima de la anterior.
+          mkdir -p "$HOME/.android"
+          base64 -d > "$HOME/.android/debug.keystore" <<'FIN_FIRMA'
+          MIIKdgIBAzCCCiAGCSqGSIb3DQEHAaCCChEEggoNMIIKCTCCBcAGCSqGSIb3DQEHAaCCBbEEggWt
+          MIIFqTCCBaUGCyqGSIb3DQEMCgECoIIFQDCCBTwwZgYJKoZIhvcNAQUNMFkwOAYJKoZIhvcNAQUM
+          MCsEFJdwizZ8RcurcO7Bsj7svS+V99BMAgInEAIBIDAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQB
+          KgQQiQjXeCHAsGz5BmetH/fROwSCBNAa5c1rQ4AGLChKVnZrugiWyVkolAmVsW68ofdce1pxaPtD
+          YEaZm+9/4nOjB8YJ7GYNcjuW6pxYw9wVuQl3JbpOumFehTlhSvMbxxtGz183u4qdxucX0rL2q/Qr
+          SSQet7ZNIg0kR5yGeEE0gkELyMEVoge7EB87LtOyBJDHKzFz17W+9hgqTB3U9nSlAciXtBesyF4r
+          o1SvNHg4I6OsqGNl0zev04t+afH8y3Zjnyf3G2PNbhe7d69q9KvPz8rDOmTGjJ6e5syliw+1gj7z
+          Ek1wxa+TmuADGZQJlBZppPPsMEPYV+xN1FMkHPJUiIRWQzlfzgvibok9yZaDaMK9Jc++KWFb6UcT
+          owGumhlve5qfDSc46/f7tAiBc2kvuLVBzBXQlHUOJSakWD5qsDAa+ATgT+fH8Gzf2JM4RNUw4ENH
+          O/5Hih2LGEpNvs7BKzhRPyKM4XR5cEaDZD6YVCxIcK+z7tggW8Tg9zThMnVMJSJbEw9/z+8Rqf5U
+          8QKxBp/0QoaayoAbvkEDJNZa/6j/hEqYsRd0IHEG9PCFpBsQ0YmIxEprGQkjVqk4pfRGfMWe7gJV
+          asyGw168SDf1gO2qftbV1kBfyzlzCbBTmiJh0+98IvOdvWs+aeaB3o3ZhwHkqd0gYjyOgRBAUIlc
+          Tzqemo9Hsc4KAD4WStiT2QUpzSwpkR2OM1kfh7afrAYPJG2Equt+KnGVCPl6Ntg7juKEJAPOVnNP
+          D876/X5d8fJyofwv8lCpBBnh1lL59x2x/h6zr2s7wCAApctdQwkzJvnyV0f3uI7gVLHEZAEjkGLW
+          J3AZWPO046BobOKQue3NHbrnypO3ufgRJjGzT0EeQq2mDoABF9fOLKhCbQBWbldTo84Dp/iP2sOK
+          IXFeM4NmgkEgXe/LHMTYd9YicW6A0uu5U2jwonJFvhfzy0lf757b4TtVZZ8jG1xDYFFb4DX0/W7H
+          WXj9Gve2hUNZ42I+E/Zd1awCGGWgICuTY3ks6G2WBsYdf8qQRD4G+TM5GZeADzp5YiJ43H3fEJI6
+          ZJG0YjxXDI1shnx0+GwsrZzPA7YslqfAK7QLtuKCYCt6JUQZmRGAQIvRKN5wDEJNwk0p9k+Y7ldg
+          isX+t2nBuOV+6MizPe3nxIwy+JI9Q1/afIAeyUzswznDj0xnDT+kW4Ixir/sHXp2rAyEeIvSVtuw
+          tEMC8aR3fOO2VS1YSoVPJpj8hPSwMk7yugvByriXQGMI7Cqa33VBCH/NNN3x/8lLMK5fTyDAkBi7
+          r4rfNe5n/5B+6x3qKiqrixhXYpucAATcEztx/MfPpykqgwLl4Mv0oc7cZOfIOaeyPFciBVHuSXss
+          sZlnF4CjpmD8waIxqqQkuCpGS+NDIqhWUe0T5/Eub4wdgQE0Rwnjr/DAOdxOksyQYhPo4IkCe1qd
+          XHBeoYkvWwmoCyMzd+ieU8OlHVZCVIN70QsDYhy+d8a+v+p1yF8O+bTRwZN0PUZ2IFf5Bu15uYVh
+          XmC3rBp4uP+Wyih/y5/w+UcMg0LSM2Az5fvm4YabFBGjLHOCY5flWhPj2IN2qgFtD43JbuIqV3/3
+          Efq4U4EGMMuLXLC0eAiyQ/yLQCtXP/DZitgWNbc/HMXeoJCezwc+WuVSwx893aFppBy1ambenb8N
+          NDFSMC0GCSqGSIb3DQEJFDEgHh4AYQBuAGQAcgBvAGkAZABkAGUAYgB1AGcAawBlAHkwIQYJKoZI
+          hvcNAQkVMRQEElRpbWUgMTc5NDU5OTc2MzA1MzCCBEEGCSqGSIb3DQEHBqCCBDIwggQuAgEAMIIE
+          JwYJKoZIhvcNAQcBMGYGCSqGSIb3DQEFDTBZMDgGCSqGSIb3DQEFDDArBBTUGKxW0x2BgfxW1imT
+          YI++bVcQLwICJxACASAwDAYIKoZIhvcNAgkFADAdBglghkgBZQMEASoEECYguDkum5dGQbrlBLFM
+          stKAggOwSWyiVfFBC9nyIFLBvTZPx90z+Y4Gson9aH2J0ocxp0KQsTJQUtRXU7Lv19nuf2PWcBGL
+          In5516C/r2gsbM3KS1E/3KdYtqd+bs6UDUDwpRhBPN/4o16qNojCJcNouhPjqs6YOxkLXMe3ZNmD
+          3fiIDwycBDSugphrGTddI8DvKqnZdQ7eNRtrpoYGAE4cuL0ABexwpcDQFZCXKx24ILbkpavo0frm
+          ZaczfTzj4uB4w+O3P5oQiXxZF3ax4ErqkvZKtQGatdGLCQ6C5Z50cbKyA03w4KPbC8/7V1zIfc2P
+          X3zsW+AtODqHO9pC/mUSVJc/TgJGJV6ttnlFqiGXtDr1kMSHOXgYruJBfRVgVvPG6pAciDVs7yVN
+          mOnN0ABXk0EYDMSqueMe02xyJIAR2rxh0zHsMbMFYEMdIUx8Ncg+OlKCrQu63VJ0zruornoSIXJ4
+          KVIqUfJS3MOKjmZDYJqN65px5+wTK2gc6o07N95dWwIcTUsYqpxs5Bi5pswfpsYJp2sDVlcNQY8V
+          ixKplxohAi+e4+NGeXw403ixkAGJ9x+6wJK9Fn6iKvYvHAqNZL0Mi1uKKMy1huU495kx0KnPvrXN
+          aFzLg2bCWwe5OuJkPPi95VcNvnx8YCgbvmvUaMIL7qFz4S83F7+sWxuhNlTU6jZgVidaW8XDd0gT
+          HnPnZXGbdN+YVMv/3fwwYnUAzzBWpVBL716MzzqtvSMHd3bpH7z852hkHGk0vBxXSesXdvi5tWk9
+          BcYGPItRV2dMuPExkON+JRhFrXGFAolaXYyKe1dVjrXzcET+qyVQIZ6+U+BgLoFdnPFoOmj2Xv5z
+          Wf2TA1VPS1pgglgaLa3z1WsocOT1NJ4/agsQPxqzNp4UTuCGBLSGApshExyDYmdTcal9knf9TCst
+          twBXFkcS+VXqBfHZUaaYFFAzsoa6q8gmjvu6jLJjFLGbJcGbwIe5XSHCpQ068MZobHHiRKmMpJU1
+          x22b1Bg2Qo/w+nGUrvbd6NrXKfR27WtKge55XBNBKZEkdbBIH0WhJ+CB3xXdOlo9NRTXN/+gp092
+          2vUfIgsqG6qEHDrQbPrMU7xyPT3JNwMIMo8DpIOmGnSi6cz1HPUbGwC9IYYng2dHaUQn9406tMWO
+          yKIG7HUd1+e+WPG5m8EeAeC+5fzMJDyB6bjj0tSeaslpPaYkGDcMapM5DR+N1/zBr3ISKX1LRmuE
+          L5Dc2OSnD2UZtjSuow4PzwtEJ5+sNvJXfIHJRyCrOhSr3Z6DTngwTTAxMA0GCWCGSAFlAwQCAQUA
+          BCCmI+jfYIedivr/hGaGj/BCaZcou3NU/72F+7rrzCtQDgQUk9+8Ooj4ABByu/U3PpOppNFE6uIC
+          AicQ
+          FIN_FIRMA
+
+      - name: Preparar el Android SDK
+        shell: bash
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKM" ] || SDKM="$(command -v sdkmanager)"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+
+      - name: Instalar Gradle 8.9
+        shell: bash
+        run: |
+          curl -fsSL -o gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q gradle.zip
+
+      - name: Compilar la APK
+        shell: bash
+        run: ./gradle-8.9/bin/gradle --no-daemon --console=plain --stacktrace assembleDebug
+
+      - name: Guardar la APK (Artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Elliot-Manos-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publicar la APK en Releases
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "apk-${{ github.run_number }}" app/build/outputs/apk/debug/app-debug.apk \
+            --target "${{ github.sha }}" \
+            --title "Elliot Manos (compilación ${{ github.run_number }})" \
+            --notes "APK de Elliot Manos. Instalala y seguí los pasos de la pantalla."
